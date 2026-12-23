@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: leadsquad-ai
+    env: python
+    plan: free
+    buildCommand: pip install -r requirements.txt && npm --prefix frontend install && npm --prefix frontend run build
+    startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: AUTH_SECRET_KEY
+        generateValue: true
