@@ -206,7 +206,6 @@ class CRMNote(Base):
     __tablename__ = "crm_notes"
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     lead_id = Column(Integer, ForeignKey("leads.id", ondelete="CASCADE"), nullable=False, index=True)
     note_text = Column(Text, nullable=False)
     author = Column(String(100), default="Agent")
