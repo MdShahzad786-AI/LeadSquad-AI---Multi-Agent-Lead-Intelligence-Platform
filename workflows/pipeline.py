@@ -51,6 +51,7 @@ class ScoutPipeline:
         use_free_search: bool = False,
         places_api_key: Optional[str] = None,
         search_radius_km: float = 10.0,
+        user_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Executes end-to-end pipeline with real-time progress updates and website status filtering.
@@ -79,6 +80,7 @@ class ScoutPipeline:
             search_radius_km=search_radius_km,
             use_free_search=use_free_search,
             places_api_key=places_api_key,
+            user_id=user_id,
         )
         businesses: List[Business] = discovery_result.get("businesses", [])
 
@@ -111,6 +113,8 @@ class ScoutPipeline:
             if verification.status == "WEBSITE_AVAILABLE" and biz.website_url:
                 update_progress(f"Auditing website performance & SEO: {biz.name}", base_progress + 0.04)
                 audit = self.audit_agent.audit_business_website(db, biz)
+                if audit:
+                    audit.user_id = user_id
 
             # Evaluate website status category
             is_no_website = bool(verification.status == "NO_WEBSITE_FOUND" or not biz.website_url)
@@ -161,7 +165,8 @@ class ScoutPipeline:
                 verification=verification,
                 audit=audit
             )
-            # Ensure business relationship is explicitly bound in memory
+            # Ensure business relationship and owner are explicitly bound
+            lead.user_id = user_id
             lead.business = biz
 
             # Step 7: Personalized Email Draft (Deferred to Human Approval in CRM unless auto_draft is explicitly True)

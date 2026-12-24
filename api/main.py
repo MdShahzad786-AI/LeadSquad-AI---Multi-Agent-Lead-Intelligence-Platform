@@ -13,7 +13,7 @@ from datetime import datetime, timezone, timedelta
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from config.settings import settings
-from database.db import get_db, init_db
+from database.db import get_db, init_db, seed_demo_data_if_empty
 from database.models import (
     Business, Lead, WebsiteVerification, WebsiteAudit, EmailDraft, Campaign, CRMNote, User
 )
@@ -30,8 +30,9 @@ from agents.email_agent import PersonalizedEmailAgent
 from agents.followup_agent import FollowUpAgent
 from agents.website_audit_agent import WebsiteAuditAgent
 
-# Initialize DB
+# Initialize DB and seed Demo Mode sample records if fresh database
 init_db()
+seed_demo_data_if_empty()
 
 app = FastAPI(
     title="SCOUT AI Lead Generation Platform",
@@ -353,6 +354,7 @@ def trigger_discovery(
     effective_places_key = None if req.mode == "demo" else (user_places_key or env_places_key)
     use_free_search = (req.mode == "demo") or (effective_places_key is None)
 
+    owner_id = current_user.id if current_user else None
     pipeline = ScoutPipeline()
     result = pipeline.run_pipeline(
         db=db,
@@ -366,10 +368,12 @@ def trigger_discovery(
         use_free_search=use_free_search,
         places_api_key=effective_places_key,
         search_radius_km=req.search_radius_km or 10.0,
+        user_id=owner_id,
     )
     # Persist discovery run in Campaign history
     try:
         CampaignRepository.create_campaign(db, {
+            "user_id": owner_id,
             "name": f"{', '.join(req.categories or ['General'])} — {req.location}",
             "target_location": req.location,
             "agency_service": req.agency_service,
@@ -407,8 +411,10 @@ def list_leads(
     since_hours: Optional[int] = None,
     target_date: Optional[str] = None,
     limit: int = 100,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user_optional),
 ):
+    owner_id = current_user.id if current_user else None
     leads = LeadRepository.list_leads(
         db=db,
         service=service,
@@ -419,6 +425,8 @@ def list_leads(
         min_score=min_score,
         since_hours=since_hours,
         target_date=target_date,
+        filter_owner=True,
+        user_id=owner_id,
         limit=limit
     )
     output = [_serialize_lead(l, include_details=False, db=db) for l in leads]
@@ -442,12 +450,22 @@ def run_lead_audit(lead_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="No website URL available for this business to audit.")
     audit_agent = WebsiteAuditAgent()
     audit = audit_agent.audit_business_website(db, lead.business)
+    if audit:
+        audit.user_id = lead.user_id
+        db.commit()
     return {"status": "success", "audit": _serialize_audit(audit, lead.business)}
 
 
 @app.get("/api/audits", tags=["Audits"])
-def list_audits(limit: int = 100, db: Session = Depends(get_db)):
-    audits = db.query(WebsiteAudit).order_by(desc(WebsiteAudit.audited_at)).limit(limit).all()
+def list_audits(
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user_optional),
+):
+    owner_id = current_user.id if current_user else None
+    q = db.query(WebsiteAudit)
+    q = q.filter(WebsiteAudit.user_id == owner_id) if owner_id is not None else q.filter(WebsiteAudit.user_id.is_(None))
+    audits = q.order_by(desc(WebsiteAudit.audited_at)).limit(limit).all()
     output = []
     for a in audits:
         b = BusinessRepository.get_by_id(db, a.business_id)
@@ -456,8 +474,14 @@ def list_audits(limit: int = 100, db: Session = Depends(get_db)):
 
 
 @app.get("/api/drafts", tags=["Outreach"])
-def list_drafts(status: Optional[str] = None, limit: int = 100, db: Session = Depends(get_db)):
-    drafts = EmailRepository.list_drafts(db, status=status, only_approved_leads=True, limit=limit)
+def list_drafts(
+    status: Optional[str] = None,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user_optional),
+):
+    owner_id = current_user.id if current_user else None
+    drafts = EmailRepository.list_drafts(db, status=status, only_approved_leads=True, filter_owner=True, user_id=owner_id, limit=limit)
     output = []
     for d in drafts:
         b = BusinessRepository.get_by_id(db, d.business_id)
@@ -605,10 +629,16 @@ def regenerate_draft(lead_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/api/followups", tags=["Outreach"])
-def list_followups(db: Session = Depends(get_db)):
-    leads = db.query(Lead).filter(
+def list_followups(
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user_optional),
+):
+    owner_id = current_user.id if current_user else None
+    q = db.query(Lead).filter(
         Lead.lead_status.in_(["Approved", "Contacted", "Draft Created"])
-    ).order_by(desc(Lead.updated_at)).all()
+    )
+    q = q.filter(Lead.user_id == owner_id) if owner_id is not None else q.filter(Lead.user_id.is_(None))
+    leads = q.order_by(desc(Lead.updated_at)).all()
     agent = FollowUpAgent()
     items = []
     for l in leads:
@@ -649,8 +679,13 @@ def draft_followup(lead_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/api/campaigns", tags=["History"])
-def list_campaigns(limit: int = 50, db: Session = Depends(get_db)):
-    campaigns = CampaignRepository.list_campaigns(db, limit=limit)
+def list_campaigns(
+    limit: int = 50,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user_optional),
+):
+    owner_id = current_user.id if current_user else None
+    campaigns = CampaignRepository.list_campaigns(db, limit=limit, filter_owner=True, user_id=owner_id)
     return {
         "total": len(campaigns),
         "campaigns": [
@@ -672,13 +707,19 @@ def list_campaigns(limit: int = 50, db: Session = Depends(get_db)):
 
 
 @app.get("/api/overview", tags=["System"])
-def get_overview(db: Session = Depends(get_db)):
-    all_businesses = BusinessRepository.list_all(db, limit=1000)
-    all_leads = LeadRepository.list_leads(db, limit=1000)
-    all_audits = db.query(WebsiteAudit).all()
-    all_drafts = EmailRepository.list_drafts(db, only_approved_leads=True, limit=1000)
+def get_overview(
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user_optional),
+):
+    owner_id = current_user.id if current_user else None
+    all_businesses = BusinessRepository.list_all(db, limit=1000, filter_owner=True, user_id=owner_id)
+    all_leads = LeadRepository.list_leads(db, limit=1000, filter_owner=True, user_id=owner_id)
+    audit_q = db.query(WebsiteAudit)
+    audit_q = audit_q.filter(WebsiteAudit.user_id == owner_id) if owner_id is not None else audit_q.filter(WebsiteAudit.user_id.is_(None))
+    all_audits = audit_q.all()
+    all_drafts = EmailRepository.list_drafts(db, only_approved_leads=True, filter_owner=True, user_id=owner_id, limit=1000)
     api_stats = ApiUsageRepository.get_stats(db)
-    campaigns = CampaignRepository.list_campaigns(db, limit=5)
+    campaigns = CampaignRepository.list_campaigns(db, limit=5, filter_owner=True, user_id=owner_id)
 
     serialized_leads = [_serialize_lead(l, include_details=False, db=db) for l in all_leads[:8]]
     no_web_count = sum(
@@ -705,8 +746,8 @@ def get_overview(db: Session = Depends(get_db)):
             "outreach_drafts": len(all_drafts),
         },
         "api_usage": api_stats,
-        "cities": BusinessRepository.get_distinct_cities(db),
-        "categories": BusinessRepository.get_distinct_categories(db),
+        "cities": BusinessRepository.get_distinct_cities(db, filter_owner=True, user_id=owner_id),
+        "categories": BusinessRepository.get_distinct_categories(db, filter_owner=True, user_id=owner_id),
         "recent_leads": serialized_leads,
         "recent_campaigns": [
             {

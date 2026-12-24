@@ -17,7 +17,8 @@ class Business(Base):
     __tablename__ = "businesses"
 
     id = Column(Integer, primary_key=True, index=True)
-    place_id = Column(String(255), unique=True, index=True, nullable=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    place_id = Column(String(255), index=True, nullable=True)
     name = Column(String(255), nullable=False, index=True)
     category = Column(String(100), index=True)
     address = Column(Text, nullable=True)
@@ -68,6 +69,7 @@ class WebsiteAudit(Base):
     __tablename__ = "website_audits"
 
     id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     business_id = Column(Integer, ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True)
     website_status = Column(String(50), default="AVAILABLE")
     
@@ -118,6 +120,7 @@ class Lead(Base):
     __tablename__ = "leads"
 
     id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     business_id = Column(Integer, ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True)
     agency_service = Column(String(100), nullable=False)
     classification_category = Column(String(100), default="Category A: No Website")
@@ -149,6 +152,7 @@ class EmailDraft(Base):
     __tablename__ = "email_drafts"
 
     id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     lead_id = Column(Integer, ForeignKey("leads.id", ondelete="CASCADE"), nullable=False, index=True)
     business_id = Column(Integer, ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True)
     recipient_email = Column(String(255), nullable=True)
@@ -171,6 +175,7 @@ class Campaign(Base):
     __tablename__ = "campaigns"
 
     id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     name = Column(String(255), nullable=False)
     target_location = Column(String(255), nullable=False)
     agency_service = Column(String(100), nullable=False)
@@ -201,6 +206,7 @@ class CRMNote(Base):
     __tablename__ = "crm_notes"
 
     id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     lead_id = Column(Integer, ForeignKey("leads.id", ondelete="CASCADE"), nullable=False, index=True)
     note_text = Column(Text, nullable=False)
     author = Column(String(100), default="Agent")

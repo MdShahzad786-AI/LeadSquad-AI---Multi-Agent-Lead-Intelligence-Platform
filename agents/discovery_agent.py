@@ -48,6 +48,7 @@ class LeadDiscoveryAgent:
         search_radius_km: float = 10.0,
         use_free_search: bool = False,
         places_api_key: Optional[str] = None,
+        user_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Executes business discovery workflow.
@@ -111,12 +112,19 @@ class LeadDiscoveryAgent:
                     skipped_count += 1
                     continue
 
-                # Check if business already exists
+                # Check if business already exists in this workspace owner scope
+                place_data["user_id"] = user_id
                 existing = None
                 if place_data.get("place_id"):
-                    existing = BusinessRepository.get_by_place_id(db, place_data["place_id"])
+                    q = db.query(Business).filter(Business.place_id == place_data["place_id"])
+                    q = q.filter(Business.user_id == user_id) if user_id is not None else q.filter(Business.user_id.is_(None))
+                    existing = q.first()
                 if not existing and place_data.get("name"):
-                    existing = BusinessRepository.find_duplicate(db, place_data["name"], place_data.get("city"))
+                    q = db.query(Business).filter(Business.name == place_data["name"])
+                    if place_data.get("city"):
+                        q = q.filter(Business.city == place_data["city"])
+                    q = q.filter(Business.user_id == user_id) if user_id is not None else q.filter(Business.user_id.is_(None))
+                    existing = q.first()
 
                 if existing:
                     updated_count += 1

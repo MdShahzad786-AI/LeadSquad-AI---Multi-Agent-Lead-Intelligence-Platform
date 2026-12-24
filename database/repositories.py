@@ -51,14 +51,27 @@ class BusinessRepository:
     @staticmethod
     def upsert_business(db: Session, data: Dict[str, Any]) -> Business:
         """
-        Creates or updates a business, preventing duplicates using place_id or name+city.
+        Creates or updates a business, preventing duplicates using place_id or name+city within the same workspace owner.
         """
+        user_id = data.get("user_id")
         existing = None
         if data.get("place_id"):
-            existing = BusinessRepository.get_by_place_id(db, data["place_id"])
-        
+            q = db.query(Business).filter(Business.place_id == data["place_id"])
+            if user_id is not None:
+                q = q.filter(Business.user_id == user_id)
+            else:
+                q = q.filter(Business.user_id.is_(None))
+            existing = q.first()
+
         if not existing and data.get("name"):
-            existing = BusinessRepository.find_duplicate(db, data["name"], data.get("city"), data.get("address"))
+            q = db.query(Business).filter(func.lower(Business.name) == data["name"].strip().lower())
+            if data.get("city"):
+                q = q.filter(func.lower(Business.city) == data["city"].strip().lower())
+            if user_id is not None:
+                q = q.filter(Business.user_id == user_id)
+            else:
+                q = q.filter(Business.user_id.is_(None))
+            existing = q.first()
 
         if existing:
             # Update fields while preserving ID and creation timestamp
@@ -73,6 +86,7 @@ class BusinessRepository:
             return existing
         else:
             new_biz = Business(
+                user_id=user_id,
                 place_id=data.get("place_id"),
                 name=data.get("name", "Unknown Business"),
                 category=data.get("category"),
@@ -96,17 +110,26 @@ class BusinessRepository:
             return new_biz
 
     @staticmethod
-    def list_all(db: Session, limit: int = 100, offset: int = 0) -> List[Business]:
-        return db.query(Business).order_by(desc(Business.created_at)).offset(offset).limit(limit).all()
+    def list_all(db: Session, limit: int = 100, offset: int = 0, filter_owner: bool = False, user_id: Optional[int] = None) -> List[Business]:
+        q = db.query(Business)
+        if filter_owner:
+            q = q.filter(Business.user_id == user_id) if user_id is not None else q.filter(Business.user_id.is_(None))
+        return q.order_by(desc(Business.created_at)).offset(offset).limit(limit).all()
 
     @staticmethod
-    def get_distinct_cities(db: Session) -> List[str]:
-        results = db.query(Business.city).filter(Business.city.isnot(None), Business.city != "").distinct().all()
+    def get_distinct_cities(db: Session, filter_owner: bool = False, user_id: Optional[int] = None) -> List[str]:
+        q = db.query(Business.city).filter(Business.city.isnot(None), Business.city != "")
+        if filter_owner:
+            q = q.filter(Business.user_id == user_id) if user_id is not None else q.filter(Business.user_id.is_(None))
+        results = q.distinct().all()
         return sorted([r[0] for r in results if r[0]])
 
     @staticmethod
-    def get_distinct_categories(db: Session) -> List[str]:
-        results = db.query(Business.category).filter(Business.category.isnot(None), Business.category != "").distinct().all()
+    def get_distinct_categories(db: Session, filter_owner: bool = False, user_id: Optional[int] = None) -> List[str]:
+        q = db.query(Business.category).filter(Business.category.isnot(None), Business.category != "")
+        if filter_owner:
+            q = q.filter(Business.user_id == user_id) if user_id is not None else q.filter(Business.user_id.is_(None))
+        results = q.distinct().all()
         return sorted([r[0] for r in results if r[0]])
 
 
@@ -210,6 +233,7 @@ class LeadRepository:
             return existing
 
         lead = Lead(
+            user_id=data.get("user_id"),
             business_id=business_id,
             agency_service=agency_service,
             classification_category=data.get("classification_category", "Category A: No Website"),
@@ -247,10 +271,15 @@ class LeadRepository:
         target_date: Optional[Any] = None,
         start_date: Optional[Any] = None,
         end_date: Optional[Any] = None,
+        filter_owner: bool = False,
+        user_id: Optional[int] = None,
         limit: int = 100,
         offset: int = 0
     ) -> List[Lead]:
         query = db.query(Lead).join(Business)
+
+        if filter_owner:
+            query = query.filter(Lead.user_id == user_id) if user_id is not None else query.filter(Lead.user_id.is_(None))
 
         if service:
             query = query.filter(Lead.agency_service.ilike(f"%{service}%"))
@@ -315,6 +344,7 @@ class EmailRepository:
             return existing
 
         draft = EmailDraft(
+            user_id=data.get("user_id"),
             lead_id=lead_id,
             business_id=business_id,
             recipient_email=data.get("recipient_email"),
@@ -333,8 +363,10 @@ class EmailRepository:
         return db.query(EmailDraft).filter(EmailDraft.lead_id == lead_id).first()
 
     @staticmethod
-    def list_drafts(db: Session, status: Optional[str] = None, only_approved_leads: bool = True, limit: int = 50) -> List[EmailDraft]:
+    def list_drafts(db: Session, status: Optional[str] = None, only_approved_leads: bool = True, filter_owner: bool = False, user_id: Optional[int] = None, limit: int = 50) -> List[EmailDraft]:
         query = db.query(EmailDraft).join(Lead)
+        if filter_owner:
+            query = query.filter(Lead.user_id == user_id) if user_id is not None else query.filter(Lead.user_id.is_(None))
         if only_approved_leads:
             query = query.filter(Lead.lead_status.in_(["Approved", "Draft Created", "Contacted", "Won"]))
         if status:
@@ -458,6 +490,7 @@ class CampaignRepository:
     @staticmethod
     def create_campaign(db: Session, data: Dict[str, Any]) -> Campaign:
         camp = Campaign(
+            user_id=data.get("user_id"),
             name=data.get("name", "Target Discovery Run"),
             target_location=data.get("target_location", "Global"),
             agency_service=data.get("agency_service", "Web Design"),
@@ -477,5 +510,8 @@ class CampaignRepository:
         return db.query(Campaign).order_by(desc(Campaign.created_at)).first()
 
     @staticmethod
-    def list_campaigns(db: Session, limit: int = 10) -> List[Campaign]:
-        return db.query(Campaign).order_by(desc(Campaign.created_at)).limit(limit).all()
+    def list_campaigns(db: Session, limit: int = 10, filter_owner: bool = False, user_id: Optional[int] = None) -> List[Campaign]:
+        q = db.query(Campaign)
+        if filter_owner:
+            q = q.filter(Campaign.user_id == user_id) if user_id is not None else q.filter(Campaign.user_id.is_(None))
+        return q.order_by(desc(Campaign.created_at)).limit(limit).all()
