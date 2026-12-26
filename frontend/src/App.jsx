@@ -82,8 +82,25 @@ function loadSavedDiscoverState() {
   return { ...loaded, running: false }
 }
 
+const VALID_VIEWS = new Set(NAV_ITEMS.map((n) => n.id))
+
+function getViewFromPath(pathname) {
+  const clean = (pathname || '/').replace(/\/+$/, '') || '/'
+  if (clean === '/' || clean === '/landing') return 'landing'
+  if (clean.startsWith('/app/')) {
+    const sub = clean.slice(5)
+    if (VALID_VIEWS.has(sub)) return sub
+  }
+  return 'landing'
+}
+
+function getPathForView(viewId) {
+  if (!viewId || viewId === 'landing') return '/'
+  return `/app/${viewId}`
+}
+
 export default function App() {
-  const [view, setView] = useState('landing') // 'landing' | nav id
+  const [view, setView] = useState(() => getViewFromPath(window.location.pathname))
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [selectedLeadId, setSelectedLeadId] = useState(null)
   const [refreshKey, setRefreshKey] = useState(0)
@@ -157,8 +174,23 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    const onPopState = () => {
+      setView(getViewFromPath(window.location.pathname))
+      setSelectedLeadId(null)
+      setSidebarOpen(false)
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
   const handleNavigate = (target) => {
-    setView(target)
+    const nextView = target || 'overview'
+    const nextPath = getPathForView(nextView)
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({ view: nextView }, '', nextPath)
+    }
+    setView(nextView)
     setSidebarOpen(false)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
